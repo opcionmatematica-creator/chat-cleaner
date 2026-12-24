@@ -29,17 +29,19 @@ It works the same on Windows, macOS and Linux.
 
 1. Open ChatGPT, Gemini or Claude while signed in, and keep the chat history visible in the sidebar.
 2. Click the **Limpiador de chats** icon in the extensions menu. A panel opens in the corner of the page.
-3. Click **Calibrar menú** (*calibrate menu*) and then click the **⋯** button of any chat in the history. This teaches the panel which button opens each row's menu.
-4. Click **Revisar chats** (*review chats*). The panel opens each chat's menu and classifies it:
+3. Click **Revisar chats** (*review chats*). The panel opens each chat's menu and classifies it:
    - **protegido** (*protected*): pinned or starred. Never selected.
    - **no fijado** (*not pinned*): can be deleted.
    - **verifica si es favorito** (*check if starred*, Claude only): select it manually only if you recognize it.
-5. Click **Seleccionar no fijados** (*select unpinned*) and untick any chats you want to keep.
-6. Click **Borrar seleccionados** (*delete selected*), type `BORRAR` and click **Confirmar borrado** (*confirm deletion*).
+4. Click **Seleccionar no fijados** (*select unpinned*) and untick any chats you want to keep.
+5. Click **Borrar seleccionados** (*delete selected*), type `BORRAR` and click **Confirmar borrado** (*confirm deletion*).
+6. Reload the page and click **Revisar chats** to check that nothing is left. The sidebar, especially in Gemini, does not always reflect what was really deleted.
+
+If the panel does not recognize the history, click **Calibrar menú** (*calibrate menu*) and then the **⋯** button of any chat.
 
 Click **Cancelar** (*cancel*) or press **Esc** to stop any operation.
 
-> **Keep the tab visible until it finishes.** Deleting many chats takes several minutes. If you switch tabs, windows or apps, the batch stops as a safety measure. To continue, come back, click **Revisar chats** and delete again: only the remaining chats are processed.
+> **Keep the tab visible until it finishes.** Deleting many chats takes several minutes. If you switch tabs, minimize the window or cover it with another one, the batch pauses and resumes by itself when you come back.
 
 ### What gets reviewed in each service
 
@@ -49,7 +51,7 @@ Click **Cancelar** (*cancel*) or press **Esc** to stop any operation.
 
 ## Safety
 
-Before deleting each chat, the extension reopens its menu and checks that it is still not pinned. If the row changed, disappeared, or an unexpected window shows up, it skips that chat or stops the batch.
+Before deleting each chat, the extension reopens its menu and checks that it is still not pinned. If the row changed, disappeared, or an unexpected window shows up, it skips that chat and moves on. After three failures in a row it stops the batch.
 
 ## Limitations
 

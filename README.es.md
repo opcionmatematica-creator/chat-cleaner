@@ -27,17 +27,19 @@ Funciona igual en Windows, macOS y Linux.
 
 1. Abre ChatGPT, Gemini o Claude con tu sesión iniciada y deja visible el historial de chats en la barra lateral.
 2. Pulsa el icono **Limpiador de chats** en el menú de extensiones. Se abre un panel en la esquina de la página.
-3. Pulsa **Calibrar menú** y haz clic en el botón **⋯** de cualquier chat del historial. Así el panel aprende qué botón abre el menú de cada fila.
-4. Pulsa **Revisar chats**. El panel abre el menú de cada chat y lo clasifica:
+3. Pulsa **Revisar chats**. El panel abre el menú de cada chat y lo clasifica:
    - **protegido**: está fijado o es favorito. Nunca se selecciona.
    - **no fijado**: se puede borrar.
    - **verifica si es favorito** (solo Claude): márcalo a mano solo si lo reconoces.
-5. Pulsa **Seleccionar no fijados** y desmarca los chats que quieras conservar.
-6. Pulsa **Borrar seleccionados**, escribe `BORRAR` y pulsa **Confirmar borrado**.
+4. Pulsa **Seleccionar no fijados** y desmarca los chats que quieras conservar.
+5. Pulsa **Borrar seleccionados**, escribe `BORRAR` y pulsa **Confirmar borrado**.
+6. Recarga la página y pulsa **Revisar chats** para comprobar que no quedó ninguno. A veces la barra lateral, sobre todo la de Gemini, no refleja lo que se borró de verdad.
+
+Si el panel no reconoce el historial, pulsa **Calibrar menú** y haz clic en el botón **⋯** de cualquier chat.
 
 Pulsa **Cancelar** o la tecla **Esc** para detener cualquier operación.
 
-> **Deja la pestaña a la vista hasta que termine.** Borrar muchos chats tarda varios minutos. Si cambias de pestaña, de ventana o de programa, el lote se detiene por seguridad. Para continuar, vuelve, pulsa **Revisar chats** y borra de nuevo: solo se procesan los chats que quedan.
+> **Deja la pestaña a la vista hasta que termine.** Borrar muchos chats tarda varios minutos. Si cambias de pestaña, minimizas la ventana o la tapas con otra, el lote queda en pausa y continúa solo cuando vuelves.
 
 ### Qué revisa en cada servicio
 
@@ -47,7 +49,7 @@ Pulsa **Cancelar** o la tecla **Esc** para detener cualquier operación.
 
 ## Seguridad
 
-Antes de borrar cada chat, la extensión vuelve a abrir su menú y comprueba que sigue sin estar fijado. Si la fila cambió, desapareció o aparece una ventana inesperada, omite ese chat o detiene el lote.
+Antes de borrar cada chat, la extensión vuelve a abrir su menú y comprueba que sigue sin estar fijado. Si la fila cambió, desapareció o aparece una ventana inesperada, omite ese chat y sigue con el siguiente. Tras tres fallos seguidos detiene el lote.
 
 ## Limitaciones
 

@@ -8,7 +8,7 @@
       const status = existing.shadowRoot?.getElementById("status");
       if (status) status.textContent = "Este panel es de una versión anterior. Recarga esta pestaña y abre Limpiador " + version + ".";
     } else {
-      existing.shadowRoot?.querySelector("select")?.focus();
+      existing.shadowRoot?.getElementById("scan")?.focus();
     }
     return;
   }
@@ -28,7 +28,6 @@
   const triggers = "button,[role=button],[aria-haspopup=menu]";
   const menuActions = "[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],button,[role=button]";
   const dialogs = "dialog,[role=dialog],[role=alertdialog],mat-dialog-container,.mat-mdc-dialog-container,.cdk-dialog-container";
-  const dialogTitle = /^[¿?\s]*(eliminar (?:esta )?(?:conversacion|chat)|delete (?:this )?(?:conversation|chat))[?\s]*$/;
   const cancelLabel = /^(cancel|cancelar)$/;
   const menus = '[role="menu"],.mat-mdc-menu-panel,[data-radix-menu-content]';
   const protectedSection = /^(pinned(?: chats)?|starred(?: chats)?|favorites|favourites|fijad[oa]s|chats fijados|favoritos)$/;
@@ -47,8 +46,8 @@
     </style>
     <section aria-label="Limpiador de chats">
       <header><h2>Limpiador de chats · ${profile.name}</h2><button id="close" aria-label="Cerrar">Cerrar</button></header>
-      <div class="row"><button id="calibrate">Calibrar menú</button><button id="scan" disabled>Revisar chats</button><button id="stop" disabled>Cancelar</button></div>
-      <p id="status" role="status">Expande el historial y pulsa «Calibrar menú».</p>
+      <div class="row"><button id="scan">Revisar chats</button><button id="calibrate">Calibrar menú</button><button id="stop" disabled>Cancelar</button></div>
+      <p id="status" role="status"></p>
       <output id="progress" style="display:block"></output>
       <ul id="list" aria-label="Vista previa"></ul>
       <div class="row"><button id="select" disabled>Seleccionar no fijados</button><button id="run" disabled>Borrar seleccionados</button></div>
@@ -82,10 +81,26 @@
   const elements = (root, query) => Array.from(root.querySelectorAll(query)).filter(visible);
   const check = () => {
     if (stopped) throw new Error("Operación cancelada.");
-    if (document.hidden || location.pathname !== initialPath) throw new Error("Se detuvo porque cambiaste de pestaña, de ventana o de página. Deja esta pestaña a la vista, pulsa «Revisar chats» y vuelve a borrar: se procesan solo los chats que quedan.");
   };
-  let initialPath;
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Una ventana tapada o minimizada puede decir que está visible y no dibujarse; entonces los diálogos no responden.
+  // Por eso se mira si siguen llegando fotogramas, además de document.hidden.
+  let lastFrame = performance.now();
+  let frame;
+  const beat = () => { lastFrame = performance.now(); frame = requestAnimationFrame(beat); };
+  beat();
+  const drawing = () => !document.hidden && performance.now() - lastFrame < 1000;
+  // Si la pestaña no se dibuja, se espera en vez de abortar.
+  async function awake() {
+    check();
+    if (drawing()) return;
+    announce("En pausa: deja esta pestaña a la vista, sin otra ventana encima, para continuar.");
+    while (!drawing()) {
+      await delay(300);
+      check();
+    }
+    await delay(300);
+  }
 
   function chatId(link) {
     const target = new URL(link.href, location.href);
@@ -162,7 +177,7 @@
       scroller.scrollTo({ top: 0, behavior: "instant" });
       await delay(120);
       while (scroller.isConnected) {
-        check();
+        await awake();
         collect();
         announce("Cargando historial de " + profile.name + " · " + found.size + " chats encontrados");
         const before = scroller.scrollTop;
@@ -199,7 +214,8 @@
     const find = () => {
       const copies = chatLinks(calibration.scope).filter((link) => chatId(link) === item.id);
       const matches = controlsFor(item.id);
-      if (matches.some(protectedRow)) return { reason: "protected" };
+      // En ChatGPT, una fila fijada puede tener dos enlaces al mismo chat y no dar un botón único.
+      if (matches.some(protectedRow) || copies.some((link) => protectedRow({ row: geminiRows(link).at(-1) || link }))) return { reason: "protected" };
       if (copies.length !== 1 || matches.length !== 1) return null;
       return matches[0];
     };
@@ -212,9 +228,28 @@
       const links = chatLinks(calibration.scope).filter((link) => chatId(link) === item.id);
       if (links.length === 1) revealMenu(links[0]);
     }
-    match = await waitFor(() => stopped ? null : find(), 400);
+    match = await waitFor(() => stopped ? null : find(), 400) || await sweep(find);
     check();
     return match || { reason: "unavailable" };
+  }
+
+  // Al borrar, la lista se acorta y las posiciones guardadas dejan de valer: se recorre el historial hasta dar con la fila.
+  async function sweep(find) {
+    const scroller = rememberHistoryPosition(chatLinks(calibration.scope))[0]?.[0];
+    if (!scroller) return null;
+    scroller.scrollTo({ top: 0, behavior: "instant" });
+    while (scroller.isConnected) {
+      await awake();
+      const match = await waitFor(() => stopped ? null : find(), 120);
+      if (match) return match;
+      const before = scroller.scrollTop;
+      const height = scroller.scrollHeight;
+      scroller.scrollTo({ top: before + Math.max(1, Math.floor(scroller.clientHeight * 0.8)), behavior: "instant" });
+      await delay(60);
+      if (scroller.scrollTop > before) continue;
+      if (!await waitFor(() => stopped || scroller.scrollHeight > height + 40, 2500)) return find();
+    }
+    return null;
   }
 
   function findRow(link, control) {
@@ -230,7 +265,7 @@
   function geminiRows(link) {
     const rows = [];
     for (let node = link; node && node !== calibration.scope && calibration.scope.contains(node); node = node.parentElement) {
-      if (Array.from(node.querySelectorAll("a[href]")).some((a) => a !== link && chatId(a))) break;
+      if (Array.from(node.querySelectorAll("a[href]")).some((a) => chatId(a) && chatId(a) !== chatId(link))) break;
       rows.push(node);
     }
     return rows;
@@ -299,8 +334,8 @@
   }
 
   function protectedRow({ row }) {
-    const pinCue = /^(pinned(?: chat| conversation)?|fijad[oa](?: chat)?|starred|favorito)$/;
-    if ([row, ...row.querySelectorAll("[aria-label],[title]")].some((item) => hasLabel(item, pinCue))) return true;
+    const pinCue = /^(pinned(?: chat| conversation)?|(?:chat )?fijad[oa](?: chat)?|starred|favorito)$/;
+    if ([row, ...row.querySelectorAll("[aria-label],[title]")].some((item) => hasLabel(item, pinCue) || hasLabel(item, unpin))) return true;
     for (let section = row.parentElement; section && section !== calibration.scope.parentElement; section = section.parentElement) {
       const label = document.getElementById(section.getAttribute("aria-labelledby") || "");
       if (protectedSection.test(normalize(section.getAttribute("aria-label"))) ||
@@ -331,6 +366,8 @@
       label.append(item.title + ({
         ready: "", manual: " (verifica si es favorito)", protected: " (protegido)",
         uncertain: " (omitido: estado o menú sin verificar)", deleted: " (borrado)",
+        unconfirmed: " (enviado sin confirmar; recarga la página para comprobarlo)",
+        failed: " (omitido: falló el borrado; vuelve a revisar)",
         unavailable: " (omitido: fila no disponible; vuelve a revisar)"
       })[item.state]);
       li.append(label);
@@ -342,7 +379,7 @@
   function refresh() {
     const unavailable = busy || picking;
     $("calibrate").disabled = unavailable;
-    $("scan").disabled = unavailable || !calibration?.scope.isConnected;
+    $("scan").disabled = unavailable;
     $("select").disabled = unavailable || !results.some((item) => item.state === "ready");
     $("run").disabled = unavailable || !results.some((item) => item.selected);
     $("stop").disabled = stopped && busy || !(busy || picking || results.some((item) => item.selected));
@@ -374,20 +411,28 @@
     if (!button) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    const problem = calibrateFrom(button);
+    if (problem) {
+      announce(problem);
+      return;
+    }
+    resetPicking();
+    announce("Menú calibrado. Pulsa «Revisar chats» para generar la vista previa.");
+  }
+
+  // Devuelve un mensaje si el botón no sirve; si sirve, guarda la calibración.
+  function calibrateFrom(button) {
     const scope = button.closest("nav,aside,[role=navigation],main,[role=main]");
     if (!scope) {
-      announce("Usa el botón ⋯ junto a un chat en el historial.");
-      return;
+      return "Usa el botón ⋯ junto a un chat en el historial.";
     }
     const candidates = chatLinks(scope).map((link) => ({ link, row: findRow(link, button) })).filter(({ row }) => row && scope.contains(row));
     if (candidates.length !== 1) {
-      announce("No pude asociar ese botón con un chat. Prueba con otro botón ⋯ del historial.");
-      return;
+      return "No pude asociar ese botón con un chat. Prueba con otro botón ⋯ del historial.";
     }
     const { link, row } = candidates[0];
     if (button.matches("a[href],:disabled,[aria-disabled=true]") || [deletion, pin, unpin].some((pattern) => hasLabel(button, pattern))) {
-      announce("Has pulsado el enlace o una acción del chat. Pulsa los tres puntos ⋯ de esa misma fila.");
-      return;
+      return "Has pulsado el enlace o una acción del chat. Pulsa los tres puntos ⋯ de esa misma fila.";
     }
     let depth = 0;
     for (let node = link; node !== row; node = node.parentElement) depth++;
@@ -408,8 +453,31 @@
     });
     const selector = button.localName + (signature ? "[" + signature + '="' + CSS.escape(button.getAttribute(signature)) + '"]' : "");
     calibration = { scope, depth, selector, hasSignature: Boolean(signature), sampleButton: button, sampleLink: link };
-    resetPicking();
-    announce("Menú calibrado. Pulsa «Revisar chats» para generar la vista previa.");
+    return "";
+  }
+
+  // Busca por su cuenta el botón ⋯ de una fila de la barra lateral.
+  function autoCalibrate() {
+    for (const link of chatLinks(document)) {
+      if (!link.closest("nav,aside,[role=navigation]")) continue;
+      for (let row = link.parentElement, depth = 0; row && depth < 7; row = row.parentElement, depth++) {
+        if (chatLinks(row).some((other) => other !== link)) break;
+        const buttons = row.querySelectorAll("button[aria-haspopup=menu],[role=button][aria-haspopup=menu]");
+        if (buttons.length === 1 && !calibrateFrom(buttons[0])) return true;
+        if (buttons.length) break;
+      }
+    }
+    return false;
+  }
+
+  // La web puede reconstruir la barra lateral, por ejemplo al borrar el chat que estaba abierto.
+  async function ensureScope() {
+    await awake();
+    if (calibration?.scope.isConnected && chatLinks(calibration.scope).length) return;
+    if (!await waitFor(() => stopped || calibration?.scope.isConnected && chatLinks(calibration.scope).length || autoCalibrate(), 8000)) {
+      throw new Error("No veo chats de " + profile.name + ". Si tienes chats, abre la barra lateral y vuelve a revisar; si no, ya está todo limpio.");
+    }
+    check();
   }
 
   $("calibrate").onclick = () => {
@@ -458,17 +526,20 @@
   for (const event of ["pointerdown","mousedown","pointerup","mouseup","click"]) window.addEventListener(event, blockPointer, true);
   $("close").onclick = () => {
     resetPicking();
+    cancelAnimationFrame(frame);
     window.removeEventListener("keydown", keyboard, true);
     for (const event of ["pointerdown","mousedown","pointerup","mouseup","click"]) window.removeEventListener(event, blockPointer, true);
     host.remove();
   };
 
   async function waitFor(read, timeout = 1800) {
-    const deadline = performance.now() + timeout;
+    let deadline = performance.now() + timeout;
     do {
       const value = read();
       if (value) return value;
+      const paused = !drawing() && performance.now();
       await delay(50);
+      if (paused) deadline += performance.now() - paused;
     } while (performance.now() < deadline);
     return null;
   }
@@ -492,20 +563,24 @@
     return controls.filter((item) => !controls.some((other) => item !== other && other.contains(item)));
   }
 
-  function geminiDeleteDialog() {
-    if (profile.name !== "Gemini") return null;
-    const titles = elements(document, "h1,h2,h3,[role=heading],[mat-dialog-title],.mat-mdc-dialog-title,[slot=title]")
-      .filter((item) => hasLabel(item, dialogTitle));
-    const candidates = new Set();
-    for (const title of titles) {
-      for (let node = title.parentElement, depth = 0; node && node !== document.body && depth < 8; node = node.parentElement, depth++) {
-        if (dialogButtons(node, deletion).length === 1 && dialogButtons(node, cancelLabel).length === 1) {
-          candidates.add(node.closest(dialogs) || node);
-          break;
-        }
-      }
+  const openDialogs = () => elements(document, dialogs).filter((node, _, all) =>
+    !all.some((other) => node !== other && other.contains(node)));
+
+  // Se reconoce por sus dos botones y no por el título, que cambia según el idioma y la versión de la web.
+  function deleteDialog(ignored) {
+    const found = openDialogs().filter((node) => !ignored.has(node) &&
+      dialogButtons(node, deletion).length === 1 && dialogButtons(node, cancelLabel).length === 1);
+    return found.length === 1 ? found[0] : null;
+  }
+
+  // Deja la página limpia tras un fallo para poder seguir con el chat siguiente.
+  async function recover(opened, ignored) {
+    const dialog = deleteDialog(ignored);
+    if (dialog) {
+      clickControl(dialogButtons(dialog, cancelLabel)[0]);
+      await waitFor(() => !visible(dialog), 1500);
     }
-    return candidates.size === 1 ? candidates.values().next().value : null;
+    if (opened?.menu.isConnected) await closeMenu(opened);
   }
 
   async function openMenu(match, id) {
@@ -541,10 +616,6 @@
       const menu = remove.closest(menus);
       return { remove, menu, button, actions: items.filter((item) => menu.contains(item)) };
     };
-    const dialog = geminiDeleteDialog() || popups(dialogs)[0];
-    if (dialog) {
-      throw new Error("Hay un diálogo abierto (" + dialog.localName + "). Cancélalo antes de continuar.");
-    }
     if (!onScreen(match.link)) {
       match.link.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
       await delay(40);
@@ -567,7 +638,7 @@
         await closeMenu(late);
         return null;
       }
-      if (popups(menus).some((menu) => !existingMenus.has(menu))) throw new Error("El menú se abrió, pero no encontré la acción «Eliminar». Ciérralo antes de continuar.");
+      if (popups(menus).some((menu) => !existingMenus.has(menu))) throw new Error("El menú se abrió, pero no encontré la acción «Eliminar». Ciérralo y vuelve a revisar.");
     }
     return result;
   }
@@ -590,7 +661,7 @@
     }));
     if (await waitFor(closed, 400)) return;
     if (button.isConnected && button.getAttribute("aria-expanded") === "true") clickControl(button);
-    if (!await waitFor(closed, 500)) throw new Error("El menú sigue abierto tras intentar cerrarlo. Guarda el diagnóstico.");
+    if (!await waitFor(closed, 500)) throw new Error("El menú sigue abierto tras intentar cerrarlo. Recarga la página.");
   }
 
   function classify(actions) {
@@ -603,11 +674,10 @@
     dismissConfirmation();
     busy = true;
     stopped = false;
-    initialPath = location.pathname;
     render();
     try { await work(); }
     catch (error) {
-      announce(error.message + " Revisa la lista para ver el progreso.");
+      announce(error.message + (results.length ? " Revisa la lista para ver el progreso." : ""));
     }
     finally {
       if (stopped) clearSelection();
@@ -618,15 +688,17 @@
 
   $("scan").onclick = () => task(async () => {
     results = [];
+    await ensureScope();
     results = await collectHistory();
     if (!results.length) {
-      announce("No encontré chats en la parte visible del historial. Expándelo o desplázate y vuelve a revisar.");
+      announce("No encontré chats en la parte visible del historial. Abre la barra lateral y vuelve a revisar.");
       return;
     }
     const identities = Array.from(results);
     let consecutiveFailures = 0;
     for (const [index, item] of identities.entries()) {
-      check();
+      await awake();
+      await ensureScope();
       announce("Revisando " + (index + 1) + " de " + identities.length + "…");
       const match = await resolveItem(item);
       if (match.reason) { item.state = match.reason; continue; }
@@ -670,99 +742,125 @@
     const batch = selectedBatch();
     if (!batch.length) return;
     return task(async () => {
-      $("progress").textContent = "";
       let deleted = 0;
       let skipped = 0;
+      let failures = 0;
+      let unconfirmed = 0;
       const pending = new Map(batch.map((item) => [item.id, item]));
+      const count = () => { $("progress").textContent = "Borrados: " + deleted + " · Omitidos: " + skipped + (unconfirmed ? " · Sin confirmar: " + unconfirmed : ""); };
+      const skip = (item, state) => {
+        item.selected = false;
+        item.state = state;
+        skipped++;
+        count();
+        render();
+      };
+      count();
       for (const [index, item] of batch.entries()) {
         pending.delete(item.id);
-        check();
-        const progress = (step) => {
-          announce("Chat " + (index + 1) + " de " + batch.length + " · " + step);
-          $("progress").textContent = "Borrados: " + deleted + " · Omitidos: " + skipped;
-        };
-        progress("Localizando fila");
-        const match = await resolveItem(item);
-        progress("Abriendo menú");
-        const opened = match.reason ? null : await openMenu(match, item.id);
-        if (!opened) {
+        await awake();
+        await ensureScope();
+        const progress = (step) => announce("Chat " + (index + 1) + " de " + batch.length + " · " + step);
+        const ignored = new Set(openDialogs());
+        let opened;
+        try {
+          progress("Localizando fila");
+          const match = await resolveItem(item);
+          if (match.reason) { skip(item, match.reason); continue; }
+          progress("Abriendo menú");
+          opened = await openMenu(match, item.id);
+          if (!opened) throw new Error("El menú no se abrió.");
+          const currentState = classify(opened.actions);
+          if (currentState !== item.state || protectedRow(match)) {
+            await closeMenu(opened);
+            skip(item, currentState === "protected" || protectedRow(match) ? "protected" : "uncertain");
+            continue;
+          }
           check();
+          if (!match.link.isConnected || chatId(match.link) !== item.id ||
+              !opened.menu.contains(opened.remove) || !opened.remove.isConnected) {
+            throw new Error("La fila o su menú cambió antes de pulsar Eliminar.");
+          }
+          const slot = slotAt(match.link);
+          const confirmed = await removeChat(item, match, opened, ignored, progress);
           item.selected = false;
-          item.state = match.reason || "unavailable";
-          skipped++;
+          item.state = confirmed ? "deleted" : "unconfirmed";
+          if (confirmed) deleted++; else unconfirmed++;
+          failures = 0;
+          const replacement = occupantAt(calibration.scope, slot);
+          const nextItem = replacement && pending.get(chatId(replacement));
+          if (nextItem) nextItem.position = rememberHistoryPosition([replacement]);
+          count();
           render();
-          continue;
-        }
-        const currentState = classify(opened.actions);
-        if (stopped || currentState !== item.state || protectedRow(match)) {
-          await closeMenu(opened);
+        } catch (error) {
+          await recover(opened, ignored);
           check();
-          item.selected = false;
-          item.state = currentState === "protected" || protectedRow(match) ? "protected" : "uncertain";
-          skipped++;
-          render();
-          continue;
+          skip(item, "failed");
+          if (++failures === 3) throw new Error("Tres chats seguidos fallaron. Último motivo: " + error.message + " Recarga la página y vuelve a revisar.");
         }
-        check();
-        if (!match.link.isConnected || chatId(match.link) !== item.id ||
-            !opened.menu.contains(opened.remove) || !opened.remove.isConnected) {
-          await closeMenu(opened);
-          throw new Error("La fila o su menú cambió antes de pulsar Eliminar. Revisa el lote.");
-        }
-        const slot = slotAt(match.link);
-        progress("Esperando respuesta de " + profile.name);
-        clickControl(opened.remove);
-        const rowGone = () => calibration.scope.isConnected &&
-          !Array.from(calibration.scope.querySelectorAll("a[href]")).some((link) => chatId(link) === item.id);
-        let missingSince;
-        const outcome = await waitFor(() => {
-          const geminiDialog = geminiDeleteDialog();
-          if (geminiDialog) return { dialog: geminiDialog };
-          const current = elements(document, dialogs).filter((node, _, all) =>
-            !all.some((other) => node !== other && other.contains(node)));
-          if (profile.name !== "Gemini" && current.length === 1 && dialogButtons(current[0], deletion).length === 1) return { dialog: current[0] };
-          if (current.length) return null;
-          if (profile.name === "Gemini" && rowGone() && !visible(opened.menu) && match.row.isConnected === false) {
-            missingSince ??= performance.now();
-            if (performance.now() - missingSince >= 250) return {};
-          } else {
-            missingSince = undefined;
-          }
-          return null;
-        }, 3000);
-        if (!outcome) {
-          check();
-          throw new Error("Tras pulsar «Eliminar», no apareció un diálogo único ni pude verificar que desapareciera «" + item.title + "».");
-        }
-        const { dialog } = outcome;
-        if (dialog) {
-          if (stopped) {
-            const cancel = dialogButtons(dialog, cancelLabel);
-            if (cancel.length === 1) clickControl(cancel[0]);
-          }
-          check();
-          const confirm = dialogButtons(dialog, deletion);
-          if (confirm.length !== 1) throw new Error("El diálogo no tiene un botón único de confirmación.");
-          progress("Confirmando en el diálogo");
-          clickControl(confirm[0]);
-          progress("Verificando que el chat desapareció");
-          if (!await waitFor(() => !visible(dialog) && rowGone(), 5000)) {
-            throw new Error("No se pudo verificar el borrado de «" + item.title + "».");
-          }
-        }
-        item.selected = false;
-        item.state = "deleted";
-        deleted++;
-        const replacement = occupantAt(calibration.scope, slot);
-        const nextItem = replacement && pending.get(chatId(replacement));
-        if (nextItem) nextItem.position = rememberHistoryPosition([replacement]);
-        $("progress").textContent = "Borrados: " + deleted + " · Omitidos: " + skipped;
-        render();
-        check();
       }
-      announce("Borrados: " + deleted + ". Omitidos: " + skipped + ".");
+      announce("Terminado. Borrados: " + deleted + ". Omitidos: " + skipped + "." + (unconfirmed ? " Sin confirmar: " + unconfirmed + "." : "") +
+        " Para comprobarlo, recarga la página y pulsa «Revisar chats».");
     });
   };
+
+  async function removeChat(item, match, opened, ignored, progress) {
+    progress("Esperando respuesta de " + profile.name);
+    clickControl(opened.remove);
+    const rowGone = () => (calibration.scope.isConnected || autoCalibrate()) &&
+      !Array.from(calibration.scope.querySelectorAll("a[href]")).some((link) => chatId(link) === item.id);
+    let missingSince;
+    const outcome = await waitFor(() => {
+      const dialog = deleteDialog(ignored);
+      if (dialog) return { dialog };
+      // Gemini puede borrar sin preguntar.
+      if (profile.name === "Gemini" && rowGone() && !visible(opened.menu) && !match.row.isConnected) {
+        missingSince ??= performance.now();
+        if (performance.now() - missingSince >= 250) return {};
+      } else {
+        missingSince = undefined;
+      }
+      return null;
+    }, 4000);
+    if (!outcome) throw new Error("No apareció la confirmación de borrado.");
+    const { dialog } = outcome;
+    if (!dialog) return true;
+    check();
+    progress("Confirmando en el diálogo");
+    // Recién abierto, el diálogo puede ignorar el clic (pasa en Claude): se espera un poco y, si sigue abierto, se repite.
+    await delay(250);
+    await awake();
+    const answered = serverAnswer();
+    for (let attempt = 0; attempt < 4 && visible(dialog); attempt++) {
+      check();
+      const confirm = dialogButtons(dialog, deletion)[0];
+      if (confirm && !confirm.matches(":disabled,[aria-disabled=true]")) clickControl(confirm);
+      if (await waitFor(() => !visible(dialog), 2000)) break;
+    }
+    progress("Verificando que el chat desapareció");
+    if (!await waitFor(() => !visible(dialog), 15000)) throw new Error("El diálogo de borrado no se cerró.");
+    // Gemini quita la fila antes de que el servidor responda, y otras veces la deja aunque el chat ya no exista.
+    await answered;
+    return Boolean(await waitFor(rowGone, profile.name === "Gemini" ? 4000 : 15000));
+  }
+
+  // En Gemini, espera a que termine la petición enviada tras confirmar, para no encadenar borrados que se pierden.
+  function serverAnswer() {
+    if (profile.name !== "Gemini") return Promise.resolve();
+    return new Promise((resolve) => {
+      const start = performance.now();
+      const finish = () => { observer.disconnect(); resolve(); };
+      const observer = new PerformanceObserver((list) => {
+        if (list.getEntries().some((entry) => entry.startTime >= start && entry.name.includes("batchexecute"))) finish();
+      });
+      observer.observe({ type: "resource" });
+      setTimeout(finish, 3000);
+    });
+  }
+
+  announce(autoCalibrate()
+    ? "Listo. Pulsa «Revisar chats» para generar la vista previa."
+    : "No veo chats en la barra lateral. Si tienes, ábrela y pulsa «Revisar chats»; si no los reconoce, usa «Calibrar menú».");
   refresh();
-  $("calibrate").focus();
+  $("scan").focus();
 })();
